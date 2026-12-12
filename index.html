@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>只给我俩</title>
+<style>
+  :root{--bg:#f2ece1;--ink:#241f1b;--muted:#8d8275;--line:#e0d5c2;--accent:#a3323f}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  html.booting body{opacity:0}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;
+    display:flex;align-items:center;justify-content:center;padding:24px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .serif{font-family:"Songti SC","STSong","Noto Serif SC",Georgia,serif}
+  .card{width:100%;max-width:340px;text-align:center;animation:in .7s ease both}
+  @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .seal{
+    width:46px;height:46px;margin:0 auto 26px;border:1px solid var(--accent);border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:17px;
+    font-family:"Songti SC",serif;
+  }
+  h1{font-size:23px;font-weight:400;letter-spacing:.22em;margin:0 0 12px;padding-left:.22em}
+  .hint{color:var(--muted);font-size:13px;margin:0 0 30px}
+  form{display:flex;flex-direction:column;gap:10px}
+  input[type=password]{
+    width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:#fffdf8;
+    font-size:15px;color:var(--ink);outline:none;letter-spacing:.16em;text-align:center;
+    transition:border-color .2s,box-shadow .2s;
+  }
+  input[type=password]:focus{border-color:#c9b9a2;box-shadow:0 0 0 3px #a3323f12}
+  button{
+    padding:12px;border:0;border-radius:9px;background:var(--ink);color:#f7f2e8;font-size:14px;
+    letter-spacing:.18em;cursor:pointer;transition:opacity .2s,transform .1s;
+  }
+  button:hover{opacity:.88}
+  button:active{transform:translateY(1px)}
+  button[disabled]{opacity:.5;cursor:default}
+  .remember{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:16px;cursor:pointer}
+  .remember input{accent-color:var(--accent)}
+  .err{color:var(--accent);font-size:12.5px;height:18px;margin:10px 0 0}
+  .shake{animation:shake .32s}
+  @keyframes shake{0%,100%{transform:none}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+  .foot{position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#b3a794;font-size:11px;letter-spacing:.14em}
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <div class="seal serif">俩</div>
+  <h1 class="serif">只给我俩</h1>
+  <p class="hint">这扇门后面的事，只有你们知道密码。</p>
+  <form id="f" autocomplete="on">
+    <input id="pw" type="password" placeholder="输入密码" autocomplete="current-password" autofocus>
+    <button id="go" type="submit">打 开</button>
+  </form>
+  <label class="remember"><input type="checkbox" id="rm"> 记住这台设备</label>
+  <p class="err" id="err"></p>
+</main>
+<div class="foot">xingyz6.github.io</div>
+
+<script>
+(() => {
+  const b64d = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const enc = new TextEncoder();
+  const KEY_CACHE = 'forus.doc';
+
+  const $ = (id) => document.getElementById(id);
+  const err = $('err'), pw = $('pw'), go = $('go'), card = $('card'), rm = $('rm');
+
+  const show = (html) => {
+    sessionStorage.setItem(KEY_CACHE, html);
+    document.open(); document.write(html); document.close();
+  };
+
+  const cached = sessionStorage.getItem(KEY_CACHE);
+  if (cached) document.documentElement.classList.add('booting');
+
+  async function decrypt(password) {
+    const res = await fetch('secret.bin', { cache: 'no-store' });
+    if (!res.ok) throw new Error('找不到加密内容');
+    const blob = await res.json();
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: b64d(blob.salt), iterations: blob.iter, hash: 'SHA-256' },
+      baseKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+    );
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(blob.iv) }, key, b64d(blob.ct));
+    return new TextDecoder().decode(plain);
+  }
+
+  async function unlock(password, remember) {
+    go.disabled = true; go.textContent = '开 门';
+    err.textContent = '';
+    try {
+      const html = await decrypt(password);
+      if (remember) localStorage.setItem('forus.saved', password);
+      show(html);
+    } catch (e) {
+      go.disabled = false; go.textContent = '打 开';
+      err.textContent = '密码不对，再想想。';
+      card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+      pw.select();
+    }
+  }
+
+  $('f').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const v = pw.value.trim();
+    if (!v) { pw.focus(); return; }
+    unlock(v, rm.checked);
+  });
+
+  // 必须在 load 之后才 document.open/write，解析期调用会和锁屏 DOM 叠在一起
+  window.addEventListener('load', () => {
+    const doc = sessionStorage.getItem(KEY_CACHE);
+    if (doc) { show(doc); return; }
+    document.documentElement.classList.remove('booting');
+    const saved = localStorage.getItem('forus.saved');
+    if (saved) { pw.value = saved; rm.checked = true; unlock(saved, true); }
+  });
+})();
+</script>
+</body>
+</html>
